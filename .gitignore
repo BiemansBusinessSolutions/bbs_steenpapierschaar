@@ -1,0 +1,6 @@
+*.env
+/data/
+.remember/
+.claude/
+.superpowers/
+.playwright-mcp/

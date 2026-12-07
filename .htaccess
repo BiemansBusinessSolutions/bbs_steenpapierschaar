@@ -1,0 +1,62 @@
+Options -Indexes -MultiViews
+DirectoryIndex index.php
+AddDefaultCharset UTF-8
+
+# Settings, logs, scripts and dotfiles are never served, even if mod_rewrite is off.
+<IfModule mod_authz_core.c>
+  <FilesMatch "^\.(?!well-known$)|\.(env|log|sql|bak|sh|md|ini|yml|yaml|lock)$">
+    Require all denied
+  </FilesMatch>
+</IfModule>
+<IfModule mod_alias.c>
+  RedirectMatch 404 "(?i)/\.(git|github|superpowers|remember)(/|$)"
+</IfModule>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # One canonical host: https://rockpaperscissors.biemansbusiness.solutions (skipped for local hosts).
+  # X-Forwarded-Proto: behind Cloudflare, HTTPS can reach Apache as plain HTTP; without this
+  # check that would redirect forever.
+  RewriteCond %{HTTP_HOST} !^(localhost|127\.0\.0\.1)(:\d+)?$ [NC]
+  RewriteCond %{HTTPS} off
+  RewriteCond %{HTTP:X-Forwarded-Proto} !https [NC]
+  RewriteRule ^ https://rockpaperscissors.biemansbusiness.solutions%{REQUEST_URI} [L,R=301]
+
+  # The deploy hook: POST /deploy-hook, signed by the Deploy workflow (deploy-hook.php).
+  # END: the rewritten address is not rewritten again (to index.php) in a second round.
+  RewriteRule ^deploy-hook/?$ deploy-hook.php [END]
+
+  # Files that are served as they are. Everything else goes to index.php, so nothing in src/,
+  # tests/, scripts/, docs/ or data/ can be fetched, and a direct /deploy-hook.php gets a 404.
+  RewriteRule ^index\.php$ - [L]
+  RewriteCond %{REQUEST_URI} ^/(assets/|robots\.txt$|favicon\.svg$)
+  RewriteCond %{REQUEST_FILENAME} -f
+  RewriteRule ^ - [L]
+  RewriteRule ^ index.php [L]
+</IfModule>
+
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set X-Frame-Options "DENY"
+  Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), interest-cohort=()"
+  Header always set Strict-Transport-Security "max-age=31536000" "expr=%{HTTPS} == 'on'"
+  Header always set Content-Security-Policy "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+</IfModule>
+
+# Assets are not versioned, so keep CSS/JS caching short so deploys show up.
+<IfModule mod_expires.c>
+  ExpiresActive On
+  ExpiresByType text/css "access plus 1 hour"
+  ExpiresByType application/javascript "access plus 1 hour"
+  ExpiresByType text/javascript "access plus 1 hour"
+  ExpiresByType image/svg+xml "access plus 1 month"
+  ExpiresByType font/woff2 "access plus 1 year"
+</IfModule>
+
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css application/javascript text/javascript image/svg+xml application/json text/plain
+</IfModule>
+
+AddType font/woff2 .woff2

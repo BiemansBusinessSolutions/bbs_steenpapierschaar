@@ -1,0 +1,70 @@
+# Push to main = live, after the checks pass. The site updates itself when asked with a signed request.
+# This repository is public: pull requests get the checks only, never the secrets (no
+# pull_request_target), and third-party actions are pinned to a commit.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.5'
+          extensions: pdo_sqlite, mbstring
+          coverage: none
+      - name: Site checks and tests
+        run: bash scripts/check.sh
+
+  deploy:
+    needs: check
+    # Only main deploys.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production
+    steps:
+      # A job-level `if` cannot see environment variables, so "is the server set up?" is a step.
+      - name: Deploy set up?
+        id: gate
+        env:
+          HOOK: ${{ vars.DEPLOY_HOOK }}
+        run: |
+          if [ -n "$HOOK" ]; then echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::DEPLOY_HOOK is not set in the production environment; skipping the deploy."; fi
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Ask the site to update itself
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          DEPLOY_SECRET: ${{ secrets.DEPLOY_SECRET }}
+          HOOK: ${{ vars.DEPLOY_HOOK }}
+          EXPECTED_REVISION: ${{ github.sha }}
+        run: bash scripts/request-deploy.sh "$HOOK"
+
+      - name: Site answers
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          code=$(curl -sS --retry 3 --retry-delay 5 -o /dev/null -w '%{http_code}' https://rockpaperscissors.biemansbusiness.solutions/)
+          echo "https://rockpaperscissors.biemansbusiness.solutions/ -> $code"
+          [ "$code" -ge 200 ] && [ "$code" -lt 500 ]
