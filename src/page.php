@@ -58,13 +58,13 @@ HTML;
   <meta name="description" content="Free online rock paper scissors for groups. Create a battleground, share the link, fight it out. No accounts, no tracking; nothing is kept once the battleground closes." />{$noindex}
   <title>Rock paper scissors · Biemans Business Solutions</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <script src="/assets/js/theme.js?v=2"></script>
+  <script src="/assets/js/theme.js?v=3"></script>
   <link rel="preload" href="/assets/fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="stylesheet" href="/assets/css/rps.css?v=2" />
-  <script src="/assets/js/text.js?v=2" defer></script>
-  <script src="/assets/js/qr.js?v=2" defer></script>
-  <script src="/assets/js/hands.js?v=2" defer></script>
-  <script src="/assets/js/rps.js?v=2" defer></script>
+  <link rel="stylesheet" href="/assets/css/rps.css?v=3" />
+  <script src="/assets/js/text.js?v=3" defer></script>
+  <script src="/assets/js/qr.js?v=3" defer></script>
+  <script src="/assets/js/hands.js?v=3" defer></script>
+  <script src="/assets/js/rps.js?v=3" defer></script>
 </head>
 <body>
   <header class="nav">
