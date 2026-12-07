@@ -9,7 +9,7 @@
   const POLL_MS = 2000;
   const STREAM_RETRY_MS = 60000;
   const PING_MS = 20000;
-  const LOCK_MS = 3500; // a revealed round stays on the table this long (the server asks for 3 s)
+  const LOCK_MS = 4300; // a revealed round stays on the table this long (the server asks for 3 s)
   const root = document.documentElement;
   const $ = (sel) => document.querySelector(sel);
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -130,6 +130,8 @@
 
   function show(id) {
     ['open', 'join', 'room'].forEach((s) => { $('#' + s).hidden = s !== id; });
+    document.body.classList.toggle('in-room', id === 'room'); // the battleground fills the screen
+    if (id === 'room') window.scrollTo(0, 0); // not wherever the join form was scrolled to
     if (id === 'open' || id === 'join') {
       const input = $('#' + id + '-name');
       if (!input.value) input.value = store.get('bbs-rps-name') || '';
@@ -179,6 +181,8 @@
   let waiting = null;     // the AbortController of the request now waiting, if any
   let pollTimer = null, retryTimer = null, pingTimer = null, lockTimer = null;
   let locked = false;     // a fresh reveal: no new picks yet
+  let suspense = false;   // the fists are still pumping: no result on screen yet
+  let suspenseTimer = null;
   let sending = null;     // the pick on its way to the server: {choice}
   let targetBusy = false;
 
@@ -268,14 +272,21 @@
       clearTimeout(lockTimer);
       clearFight();
     }
+    const showFight = fresh && prev && !reduceMotion && !document.hidden;
+    if (showFight || !next.revealed) {
+      suspense = !!showFight;
+      clearTimeout(suspenseTimer);
+      if (suspense) suspenseTimer = setTimeout(() => { suspense = false; if (state) render(); }, PUMP_MS);
+    }
     render();
-    if (fresh && prev && !reduceMotion && !document.hidden) fight();
+    if (showFight) fight();
   }
 
   function resetRoom() {
     clearFight();
     clearTimeout(lockTimer);
-    state = null; room = null; sending = null; locked = false;
+    clearTimeout(suspenseTimer);
+    state = null; room = null; sending = null; locked = false; suspense = false;
     $('#seats').replaceChildren();
     $('#qr-dialog').close();
   }
@@ -335,7 +346,6 @@
     const seats = $('#seats');
     const n = s.members.length;
     $('#arena').dataset.size = n <= 4 ? 's' : n <= 8 ? 'm' : n <= 12 ? 'l' : 'xl';
-    const radius = n <= 4 ? 33 : n <= 8 ? 37 : 40; // percent of the arena
     const mine = Math.max(0, s.members.findIndex((m) => m.id === s.you.id));
     const old = new Map([...seats.children].map((li) => [li.dataset.id, li]));
     for (let i = 0; i < n; i++) {
@@ -343,9 +353,11 @@
       let li = old.get(String(m.id));
       if (li) old.delete(String(m.id));
       else { li = newSeat(m.id); seats.append(li); }
-      const angle = (i / n) * 2 * Math.PI;
-      li.style.left = (50 + radius * Math.sin(angle)).toFixed(2) + '%';
-      li.style.top = (50 + radius * Math.cos(angle)).toFixed(2) + '%';
+      // Two players face each other left and right: that leaves the middle free for the verdict.
+      const angle = (i / n) * 2 * Math.PI - (n === 2 ? Math.PI / 2 : 0);
+      // The stylesheet turns these into a place that always fits the arena, whatever its shape.
+      li.style.setProperty('--x', Math.sin(angle).toFixed(3));
+      li.style.setProperty('--y', Math.cos(angle).toFixed(3));
       updateSeat(li, m, s);
     }
     old.forEach((li) => li.remove());
@@ -358,6 +370,7 @@
     hand.className = 'seat__hand';
     const art = document.createElement('div');
     art.className = 'seat__art';
+    art.append(RPS_HANDS.create('neutral'));
     const wins = document.createElement('span');
     wins.className = 'seat__wins';
     hand.append(art, RPS_HANDS.crown(), wins);
@@ -374,16 +387,16 @@
     // By class, not by position: the fight may have added half a hand.
     const art = hand.querySelector('.seat__art'), crown = hand.querySelector('.crown'), wins = hand.querySelector('.seat__wins');
     const pose = poseOf(s, m);
-    const result = s.revealed && s.winning && m.pick ? (m.pick === s.winning ? ' seat--win' : ' seat--lose') : '';
+    const result = !suspense && s.revealed && s.winning && m.pick ? (m.pick === s.winning ? ' seat--win' : ' seat--lose') : '';
     li.className = 'seat c-' + m.color + result + (m.id === s.you.id ? ' seat--you' : '')
-      + (s.bonus && !m.finalist ? ' seat--out' : '') + (s.champion === m.id ? ' seat--champion' : '');
-    if (art.dataset.pose !== pose) {
-      art.dataset.pose = pose;
-      art.replaceChildren(RPS_HANDS.svg(pose));
+      + (s.bonus && !m.finalist ? ' seat--out' : '') + (!suspense && s.champion === m.id ? ' seat--champion' : '');
+    art.dataset.pose = pose;
+    RPS_HANDS.set(art.firstChild, pose);
+    if (!suspense) {
+      crown.classList.toggle('crown--on', m.crown);
+      wins.textContent = String(m.wins);
+      wins.title = m.wins + ' ' + t('wins');
     }
-    crown.classList.toggle('crown--on', m.crown);
-    wins.textContent = String(m.wins);
-    wins.title = m.wins + ' ' + t('wins');
     if (name.textContent !== m.name) { name.textContent = m.name; name.title = m.name; }
     const tags = [];
     if (m.isMaster) tags.push(t('master'));
@@ -412,10 +425,10 @@
       const playing = s.bonus ? finalists : s.members;
       lines.push(t('waiting', { n: playing.filter((m) => m.chosen).length, total: playing.length }));
     }
-    const text = lines.join('\n');
+    const text = suspense ? '' : lines.join('\n');
     if ($('#verdict').textContent !== text) $('#verdict').textContent = text;
     $('#verdict').classList.toggle('verdict__text--champion', !!champion);
-    $('#new-game').hidden = !(champion && s.you.isMaster);
+    $('#new-game').hidden = suspense || !(champion && s.you.isMaster);
   }
 
   function renderDeck(s, me) {
@@ -425,11 +438,33 @@
       b.className = 'pick' + (me ? ' c-' + me.color : '');
       b.setAttribute('aria-pressed', String(b.dataset.choice === current));
       b.disabled = locked || !!s.champion || out;
+      RPS_HANDS.set(b.querySelector('canvas'), b.dataset.choice); // repaints in your colour
     });
     $('#hand-label').dataset.note = out && !s.champion ? t('watching') : '';
   }
 
   /* ── The fight: winners attack losers ─────────────────────── */
+  // Finger movements as [pose, milliseconds, pause before] (poses in hands.js).
+  const PUMP = [['pumpUp', 200], ['pumpDown', 170], ['pumpUp', 200], ['pumpDown', 170]];
+  const PUMP_MS = 1100; // the pumps and the unfolding into the chosen hand
+  const FLEX = {
+    rock: [['pumpUp', 160], ['pumpDown', 140]],
+    paper: [['stretch', 220], ['wrap', 260]],
+    scissors: [['snipOpen', 130], ['snipShut', 110], ['snipOpen', 110], ['snipShut', 110]],
+  };
+  const ATTACK = {
+    rock: [['windUp', 450], ['windUp', 200], ['slam', 150], ['slam', 350]],
+    paper: [['stretch', 600], ['wrap', 420, 120], ['wrap', 250]],
+    scissors: [['snipOpen', 350], ['snipOpen', 280], ['snipShut', 120], ['snipOpen', 120], ['snipShut', 120], ['snipOpen', 120], ['snipShut', 160]],
+  };
+  // How the hit hand reacts, by what hit it.
+  const HURT = {
+    rock: [['buckle', 130], ['buckle', 650]],                                              // scissors slammed
+    paper: [['squeeze', 220], ['shiver', 110], ['squeeze', 110], ['shiver', 110], ['squeeze', 250]], // rock covered
+    scissors: [['flail', 130], ['limp', 320], ['limp', 400]],                              // paper cut
+  };
+  const SHRUG = [['shrugL', 240], ['shrugR', 280], ['shrugL', 240]];
+  const FLIGHT_MS = 1400;
   const fightAnimations = [];
 
   function clearFight() {
@@ -437,82 +472,61 @@
     document.querySelectorAll('.ghost').forEach((el) => el.remove());
   }
 
-  function play(el, frames, options) {
-    const animation = el.animate(frames, Object.assign({ fill: 'backwards' }, options));
-    fightAnimations.push(animation);
-    return animation;
-  }
-
   function fight() {
     clearFight();
     const s = state;
     const seat = (m) => $('#seats').querySelector('[data-id="' + m.id + '"]');
     const picked = s.members.filter((m) => m.pick);
-    if (!s.winning) {
-      picked.forEach((m) => play(seat(m).querySelector('.seat__art'),
-        [0, -14, 14, -10, 10, 0].map((r) => ({ transform: 'rotate(' + r + 'deg)' })), { duration: 800 }));
-      return;
-    }
-    const winners = picked.filter((m) => m.pick === s.winning);
-    const losers = picked.filter((m) => m.pick !== s.winning);
-    if (!winners.length || !losers.length) return;
+    const winners = s.winning ? picked.filter((m) => m.pick === s.winning) : [];
+    const losers = s.winning ? picked.filter((m) => m.pick !== s.winning) : [];
+    const hitAt = new Map(); // loser -> when it is hit
     // Every winner attacks and every loser is hit at least once.
-    for (let i = 0; i < Math.max(winners.length, losers.length); i++) {
-      attack(seat(winners[i % winners.length]), seat(losers[i % losers.length]), s.winning, 500 + i * 120, i < losers.length);
+    if (winners.length && losers.length) {
+      for (let i = 0; i < Math.max(winners.length, losers.length); i++) {
+        const loser = losers[i % losers.length];
+        const delay = PUMP_MS + 100 + i * 120;
+        if (!hitAt.has(loser)) hitAt.set(loser, delay + FLIGHT_MS * 0.7);
+        attack(seat(winners[i % winners.length]), seat(loser), s.winning, delay);
+      }
     }
+    // Everyone pumps their fist and unfolds their choice; then ties shrug and losers take the hit.
+    picked.forEach((m) => {
+      let steps = [...PUMP, [m.pick, 350]];
+      if (!s.winning) steps = steps.concat(SHRUG);
+      if (hitAt.has(m)) {
+        const [first, ...rest] = HURT[s.winning];
+        steps.push([first[0], first[1], hitAt.get(m) - PUMP_MS], ...rest);
+      }
+      RPS_HANDS.act(seat(m).querySelector('canvas'), steps);
+    });
   }
 
-  function attack(from, to, weapon, delay, hurt) {
+  /** A copy of the winning hand flies to its target, working its fingers on the way. */
+  function attack(from, to, weapon, delay) {
     const ghost = document.createElement('div');
     ghost.className = 'ghost ' + [...from.classList].find((c) => c.startsWith('c-'));
     ghost.style.width = from.offsetWidth + 'px';
-    ghost.append(RPS_HANDS.svg(weapon));
+    const hand = RPS_HANDS.create(weapon);
+    ghost.append(hand);
     $('#arena').append(ghost);
+    const [first, ...rest] = ATTACK[weapon];
+    RPS_HANDS.act(hand, [[first[0], first[1], delay], ...rest]);
 
-    const duration = 1400;
-    const at = (seat, transform, offset, opacity) => ({
-      left: seat.style.left, top: seat.style.top, transform: 'translate(-50%, -60%) ' + transform, offset, opacity: opacity ?? 1,
+    // Scissors point at what they cut.
+    const aim = weapon === 'scissors' ? Math.atan2(to.offsetLeft - from.offsetLeft, from.offsetTop - to.offsetTop) * 180 / Math.PI : 0;
+    const at = (seatEl, offset, lift, size, opacity) => ({
+      left: seatEl.offsetLeft + 'px', top: seatEl.offsetTop + 'px', offset, opacity,
+      transform: `translate(-50%, ${-60 + lift}%) rotate(${aim}deg) scale(${size})`,
     });
-    const moves = {
-      // Rock rises above its target and slams down.
-      rock: [at(from, 'scale(1)', 0), at(to, 'translateY(-70%) scale(1.5)', 0.5), at(to, 'translateY(-85%) scale(1.6)', 0.62),
-        at(to, 'translateY(8%) scale(1.1)', 0.72), at(to, 'scale(1.1)', 0.9), at(to, 'scale(1)', 1, 0)],
-      // Paper grows and settles over its target.
-      paper: [at(from, 'scale(1)', 0), at(to, 'translateY(-35%) scale(1.6) rotate(-20deg)', 0.5), at(to, 'scale(1.55)', 0.72),
-        at(to, 'scale(1.5)', 0.9), at(to, 'scale(1.5)', 1, 0)],
-      // Scissors come in sideways and snip twice.
-      scissors: [at(from, 'scale(1)', 0), at(to, 'translateX(-55%) rotate(90deg)', 0.45), at(to, 'translateX(-30%) rotate(90deg) scaleX(0.45)', 0.55),
-        at(to, 'translateX(-20%) rotate(90deg) scaleX(1)', 0.65), at(to, 'translateX(5%) rotate(90deg) scaleX(0.45)', 0.75),
-        at(to, 'translateX(25%) rotate(90deg)', 0.9), at(to, 'translateX(40%) rotate(90deg)', 1, 0)],
-    };
-    const flight = play(ghost, moves[weapon], { duration, delay, easing: 'ease-in-out', fill: 'both' });
+    const path = {
+      rock: [at(from, 0, 0, 1, 0), at(from, 0.08, 0, 1, 1), at(to, 0.5, -75, 1.4, 1), at(to, 0.6, -85, 1.45, 1), at(to, 0.7, 0, 1.2, 1)],
+      paper: [at(from, 0, 0, 1, 0), at(from, 0.08, 0, 1, 1), at(to, 0.5, -40, 1.5, 1), at(to, 0.7, 0, 1.45, 1)],
+      scissors: [at(from, 0, 0, 1, 0), at(from, 0.08, 0, 1, 1), at(to, 0.5, 0, 1.2, 1), at(to, 0.7, 0, 1.2, 1)],
+    }[weapon];
+    path.push(at(to, 0.9, 0, 1.15, 1), at(to, 1, 0, 1, 0));
+    const flight = ghost.animate(path, { duration: FLIGHT_MS, delay, easing: 'ease-in-out', fill: 'both' });
+    fightAnimations.push(flight);
     flight.onfinish = () => ghost.remove();
-    if (!hurt) return;
-
-    const art = to.querySelector('.seat__art');
-    const impact = { duration: 1000, delay: delay + duration * (weapon === 'scissors' ? 0.55 : 0.72) };
-    if (weapon === 'rock') {
-      play(art, [{ transform: 'none' }, { transform: 'translateY(35%) scale(1.35, 0.25)', offset: 0.15 },
-        { transform: 'translateY(35%) scale(1.35, 0.25)', offset: 0.7 }, { transform: 'none' }], impact);
-    } else if (weapon === 'paper') {
-      play(art, [{ opacity: 1 }, { opacity: 0, offset: 0.2 }, { opacity: 0, offset: 0.65 }, { opacity: 1 }], impact);
-    } else {
-      // Cut in two: the hand shows its top half, a copy its bottom half, and they fall apart.
-      const half = art.cloneNode(true);
-      half.className = 'seat__art seat__art--half ghost';
-      art.after(half);
-      const cut = play(half, [{ clipPath: 'inset(50% 0 0 0)', transform: 'none' },
-        { clipPath: 'inset(50% 0 0 0)', transform: 'translate(14%, 16%) rotate(14deg)', offset: 0.3 },
-        { clipPath: 'inset(50% 0 0 0)', transform: 'translate(14%, 16%) rotate(14deg)', offset: 0.75 },
-        { clipPath: 'inset(50% 0 0 0)', transform: 'none' }], impact);
-      cut.onfinish = () => half.remove();
-      play(art, [{ clipPath: 'inset(0 0 50% 0)', transform: 'none' },
-        { clipPath: 'inset(0 0 50% 0)', transform: 'translate(-14%, -10%) rotate(-14deg)', offset: 0.3 },
-        { clipPath: 'inset(0 0 50% 0)', transform: 'translate(-14%, -10%) rotate(-14deg)', offset: 0.75 },
-        { clipPath: 'inset(0 0 50% 0)', transform: 'none' }], Object.assign({}, impact, { fill: 'none' }));
-      half.style.visibility = 'hidden';
-      setTimeout(() => { half.style.visibility = ''; }, impact.delay);
-    }
   }
 
   /* ── Picking and the master's actions ─────────────────────── */
@@ -578,8 +592,11 @@
     });
 
     document.querySelectorAll('.pick').forEach((b) => {
-      b.prepend(RPS_HANDS.svg(b.dataset.choice));
-      b.addEventListener('click', () => pick(b.dataset.choice));
+      const hand = RPS_HANDS.create(b.dataset.choice);
+      b.prepend(hand);
+      const flex = () => RPS_HANDS.act(hand, FLEX[b.dataset.choice]);
+      b.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse' && !b.disabled) flex(); });
+      b.addEventListener('click', () => { flex(); pick(b.dataset.choice); });
     });
     $('#target').addEventListener('change', (e) => newGame(Number(e.target.value)));
     $('#new-game').addEventListener('click', () => newGame(state.target));

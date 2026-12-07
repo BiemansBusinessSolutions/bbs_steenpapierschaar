@@ -12,7 +12,7 @@ while read -r ref; do
   path=${ref#/}
   [ -e "$path" ] || problem "missing file: $ref"
 done < <(
-  grep -ohE '(src|href)="/[^"#?:]*"' src/page.php | sed -E 's/^(src|href)="//; s/"$//' | grep -v '^/$'
+  grep -ohE '(src|href)="/[^"#:]*"' src/page.php | sed -E 's/^(src|href)="//; s/"$//; s/\?.*//' | grep -v '^/$'
   grep -ohE "url\('[^')]+'\)" assets/css/*.css | grep -v "data:" | sed -E "s/^url\('//; s/'\)$//; s#^\.\./#assets/#"
 )
 
