@@ -24,7 +24,7 @@ cd "$site" || exit 1
 umask 022
 
 echo "== Site folder: $site"
-if [ -d .git ]; then
+if [ -d .git ] && git rev-parse -q --verify HEAD >/dev/null; then
   echo "git is already set up here, at $(git log -1 --format='%h %s')"
 else
   backup="$site.before-git-$(date +%Y%m%d-%H%M%S)"
@@ -34,7 +34,11 @@ else
     mv "$f" "$backup/" || { echo "Could not move $f to $backup"; exit 1; }
   done
   echo "old files moved to $backup"
-  if git init -q && git remote add origin "$remote" && git fetch -q origin main && git checkout -q -f -B main FETCH_HEAD; then
+  # Clone rather than init: a clone takes over the repository's hash format (SHA-1 or SHA-256).
+  # .git left by an install that failed halfway has no commit and is replaced.
+  tmp="$site.clone-$$"
+  rm -rf .git
+  if git clone -q --no-checkout "$remote" "$tmp" && mv "$tmp/.git" .git && rmdir "$tmp" && git checkout -q -f -B main origin/main; then
     echo "site checked out: $(git log -1 --format='%h %s')"
   else
     echo "The checkout failed. The old files are in $backup; move them back with:"

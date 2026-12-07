@@ -90,7 +90,7 @@ function run_deploy(): array
     $code = proc_close($process);
     flock($lock, LOCK_UN);
 
-    if ($code !== 0 || !preg_match('/^([0-9a-f]{40}) (.*)$/', $out, $m)) {
+    if ($code !== 0 || !preg_match('/^([0-9a-f]{40}|[0-9a-f]{64}) (.*)$/', $out, $m)) {
         error_log('bbs-rps deploy: git failed (exit ' . $code . '): ' . substr($err !== '' ? $err : $out, 0, 500));
         return ['ok' => false, 'error' => 'git failed, see the server log'];
     }

@@ -21,9 +21,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
+      # Plain git instead of actions/checkout, which cannot check out a SHA-256 repository.
+      - name: Check out
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
           php-version: '8.5'
@@ -49,11 +52,12 @@ jobs:
           if [ -n "$HOOK" ]; then echo "enabled=true" >> "$GITHUB_OUTPUT"
           else echo "::notice::DEPLOY_HOOK is not set in the production environment; skipping the deploy."; fi
 
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Check out
         if: steps.gate.outputs.enabled == 'true'
-        with:
-          sparse-checkout: scripts
-          persist-credentials: false
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
       - name: Ask the site to update itself
         if: steps.gate.outputs.enabled == 'true'
         env:
